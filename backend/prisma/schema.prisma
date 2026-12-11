@@ -1,0 +1,55 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String    @id @default(cuid())
+  name      String
+  email     String    @unique
+  password  String
+  /// SQLite migration CHECK constraint limits this to USER or ADMIN.
+  role      String    @default("USER")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  bookings  Booking[]
+}
+
+model Event {
+  id             String    @id @default(cuid())
+  eventCode      String    @unique
+  name           String
+  description    String
+  venue          String
+  category       String
+  eventDate      DateTime
+  /// Monetary fields are stored as integer paise.
+  price          Int
+  totalSeats     Int
+  availableSeats Int
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  bookings       Booking[]
+}
+
+model Booking {
+  id                 String   @id @default(cuid())
+  userId             String
+  eventId            String
+  quantity           Int
+  /// Monetary fields are stored as integer paise.
+  unitPriceSnapshot  Int
+  totalPrice         Int
+  bookedAt           DateTime @default(now())
+  /// SQLite migration CHECK constraint limits this to CONFIRMED or CANCELLED.
+  status             String   @default("CONFIRMED")
+  user               User     @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  event              Event    @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@index([userId])
+  @@index([eventId])
+}
