@@ -82,6 +82,15 @@ frontend/
     contexts/
     lib/
     pages/
+prompts/
+  README.md
+  chat.json
+  claude prompts.pdf
+screenshots/
+  admin-event-creation.png
+  event-booking.png
+  homepage.png
+  my-bookings.png
 ```
 
 ## Prerequisites
@@ -230,6 +239,14 @@ Authorization: Bearer <JWT_TOKEN>
 
 The assessment-compatible routes are listed below. Existing routes remain available for the React frontend.
 
+### Health check
+
+```http
+GET /api/health
+```
+
+Authentication: not required. Returns `200 OK` with `{ "status": "success", "message": "Event Ticket Booking API is running" }`.
+
 ### Authentication
 
 #### Register
@@ -329,6 +346,14 @@ Example:
 ```http
 GET /api/events/search?search=music&dateFrom=2027-03-01&dateTo=2027-03-31
 ```
+
+#### Get event details
+
+```http
+GET /api/events/:id
+```
+
+Authentication: not required. Returns `200 OK` with the event object, or `404 Not Found` if the event does not exist.
 
 #### Update an event
 
@@ -486,88 +511,107 @@ npm run lint
 
 ### Latest verified test report
 
-The latest verified backend run completed successfully:
+The latest verified checks completed with the following results:
 
-- Test suites: **5 passed**
-- Tests: **44 passed**
-- Failed tests: **0**
-- Backend production build: **passed**
-- Frontend production build: **passed**
+- Backend test suites (`npm test`): **6 passed, 6 total** (`auth.test.ts`, `bookings.test.ts`, `events.test.ts`, `app.test.ts`, `health.test.ts`, `database.test.ts`; Jest `globalSetup` automatically applies Prisma migrations to the SQLite test databases)
+- Backend tests: **46 passed, 46 total, 0 failed**
+- Backend coverage (`npm run test:coverage`): **87.69%** statements, **76.57%** branches, **94.73%** functions, **87.57%** lines
+- Backend production build (`npm run build`): **passed** (`tsc && tsc --project tsconfig.seed.json`)
+- Prisma validation & migration status (`npx prisma validate`, `npx prisma migrate status`): **passed** (`2 migrations found`, `Database schema is up to date!`)
+- Frontend lint (`npm run lint`): **passed** (`oxlint`, 0 errors, 10 warnings across 29 files)
+- Frontend production build (`npm run build`): **passed** (`tsc -b && vite build`)
 
 ## TDD documentation
 
-The project was not claimed to have been developed entirely using strict TDD. The following focused changes were completed using explicit Red-Green-Refactor cycles.
+This project was not developed end-to-end using strict TDD across every feature, and this repository does not claim otherwise. On `master`, the main application code, migrations, tests, and documentation were committed together in `10a8b79` (`feat: add complete event ticket booking system`), while `backup-before-tdd-history-fix` (`816293a`) preserves earlier setup commits (`378630f`, `816293a`) and local agent checkpoint refs (`refs/agents/30019f83-f550-4318-9907-d681e839d203/checkpoints/turn/0..9`) show the incremental build prior to `10a8b79`.
 
-### 1. Zero-seat database constraint
+### Committed RED-GREEN TDD cycles on `master`
 
-- **Red:** Added a direct Prisma test that attempted to create an event with `totalSeats = 0` and `availableSeats = 0`. The existing `CHECK ("totalSeats" >= 0)` constraint allowed the row, so the test failed.
-- **Green:** Added a new Prisma migration that changed the constraint to `CHECK ("totalSeats" > 0)` while preserving existing rows and other constraints.
-- **Refactor:** Kept the original migration unchanged and verified the database test and complete backend suite.
+Two missing Express middleware behaviors were implemented on top of `master` using genuine, separately committed RED → GREEN cycles:
+
+#### A. CORS middleware (`e88b07d` → `ccef00e`)
+
+- **Test:** `it('includes CORS headers and handles OPTIONS preflight requests', ...)` in `backend/tests/app.test.ts`.
+- **RED (`e88b07d`):** Committed test-only change; running Jest failed because `Access-Control-Allow-Origin` was `undefined` on cross-origin and preflight requests.
+- **GREEN (`ccef00e`):** Added `app.use(cors())` in `backend/src/app.ts`; focused and full test suites passed (`6` suites, `45` tests at that commit).
+
+#### B. JSON error handling (`95a74e0` → `1282d66`)
+
+- **Test:** `it('returns a JSON error response for malformed JSON request bodies', ...)` in `backend/tests/app.test.ts`.
+- **RED (`95a74e0`):** Committed test-only change; sending malformed JSON returned Express's default HTML error page (`text/html; charset=utf-8`) instead of `application/json`.
+- **GREEN (`1282d66`):** Added Express error-handling middleware in `backend/src/app.ts` returning `400` `{ "status": "error", "message": "Invalid JSON request body" }` for malformed JSON payloads and `500` JSON otherwise; all `6` suites and `46` tests pass.
+
+### Earlier assessment-gap cycles (squashed in `10a8b79`)
+
+Three focused gaps between the initial implementation and the assessment requirements were addressed using Red-Green-Refactor checks prior to `10a8b79` (verified by inspecting the diff between checkpoint `9df369a` and `10a8b79`, though separate RED commits were not recorded individually on `master`):
+
+### 1. Positive event seat constraint (`totalSeats > 0`)
+
+- **Test:** `it('rejects events with zero total seats', ...)` in `backend/tests/database.test.ts`.
+- **Red behavior:** The initial migration (`20261211064039_init`) defined `CHECK ("totalSeats" >= 0)`, which allowed creating an event with `totalSeats = 0` and `availableSeats = 0`.
+- **Green:** Added migration `20261211091800_require_positive_event_seats` to rebuild the `Event` table with `CHECK ("totalSeats" > 0)` while preserving existing data and constraints.
+- **Refactor:** Left the original migration untouched and verified the database constraint test and complete backend suite.
 
 ### 2. Assessment API compatibility
 
-- **Red:** Added tests for the exact assessment routes and request fields. The required routes returned `404`, while existing route tests continued to pass.
-- **Green:** Added aliases that reuse the existing event listing, seat addition, booking, booking-list, and cancellation handlers. Existing frontend routes remained intact.
-- **Refactor:** Kept the shared handler logic in one place and verified focused tests, the complete backend suite, and the backend build.
+- **Tests:** `it('supports the assessment search endpoint and seats field alias', ...)` in `backend/tests/events.test.ts` and `it('supports assessment booking, booking-list, and cancellation aliases', ...)` in `backend/tests/bookings.test.ts`.
+- **Red behavior:** Prior to `10a8b79`, the assessment route aliases (`GET /api/events/search`, `POST /api/events/:id/add-seats` with `{ seats }`, `POST /api/events/:id/book` with `{ tickets }`, `GET /api/bookings/me`, and `POST /api/bookings/:id/cancel`) did not exist and returned `404`.
+- **Green:** Added route aliases and union Zod schemas in `backend/src/routes/events.routes.ts` and `backend/src/routes/bookings.routes.ts` while keeping all existing frontend-compatible routes intact.
+- **Refactor:** Extracted shared route handler functions (`listEvents`, `addSeats`, `createBooking`, `listMyBookings`, `cancelBooking`) so both route styles share one implementation without duplicating business logic.
 
 ### 3. Event capacity invariant
 
-- **Red:** Added a test that created a real booking for five tickets and attempted to reduce an event's total capacity from 10 to 5. The update returned `200` instead of `400`.
-- **Green:** Added a serializable transaction that calculates confirmed booking quantities and rejects updates that would make booked capacity exceed total capacity or make available seats negative.
-- **Refactor:** Kept the fix inside the existing event update flow and verified the focused test, event suite, complete backend suite, and backend build.
+- **Test:** `it('rejects reducing total seats below confirmed bookings', ...)` in `backend/tests/events.test.ts`.
+- **Red behavior:** Prior to `10a8b79`, `PUT /api/events/:id` only checked `availableSeats > totalSeats`, allowing an admin to reduce `totalSeats` below the number of confirmed booked seats.
+- **Green:** Wrapped the update in a `Serializable` `prisma.$transaction` in `backend/src/routes/events.routes.ts` that sums `CONFIRMED` booking quantities and rejects updates where `availableSeats < 0`, `availableSeats > totalSeats`, or `totalSeats - availableSeats < bookedSeats` with `400 Bad Request`.
+- **Refactor:** Kept validation and capacity checks inside the transactional update path and verified the focused test, full backend suite, and backend build.
 
-## Screenshots
+## Application Screenshots
 
-Add final application screenshots to a `screenshots/` directory and replace these placeholders before submission.
+All screenshots below are genuine captures of the running EVENTRA application stored in `screenshots/`. (Screenshots of admin event editing and deletion are not included because only the four captures below were taken.)
 
-- [ ] Home page / upcoming events
-- [ ] Event search and filters
-- [ ] Registration and login
-- [ ] Customer booking flow
-- [ ] My bookings and cancellation
-- [ ] Administrator event creation
-- [ ] Administrator event update and seat management
+### Customer Interface
 
-Example placeholder:
+![EVENTRA Homepage and Event Discovery](screenshots/homepage.png)
 
-```markdown
-![Event discovery page](screenshots/event-discovery.png)
-```
+![My Bookings](screenshots/my-bookings.png)
+
+### Event Booking
+
+![Event Detail and Ticket Booking](screenshots/event-booking.png)
+
+### Admin Interface
+
+![Admin Studio - Create an Experience Modal](screenshots/admin-event-creation.png)
+
+*Admin Studio showing the "Create an experience" modal for adding a new event.*
 
 ## My AI Usage
 
-I used an AI coding assistant during parts of the development and quality-improvement process. AI was used to:
+Multiple AI tools assisted at different stages of building, reviewing, and documenting this project:
 
-- Inspect existing backend routes, tests, Prisma schema, and migrations.
-- Identify gaps between the implementation and the assessment requirements.
-- Draft focused tests for specific defects and compatibility requirements.
-- Explain failing test output and suggest the smallest production changes.
-- Review TypeScript and build errors.
-- Help prepare this README and organize TDD evidence.
+- **Claude:** Used to analyze the assessment specification PDF and draft structured step-by-step prompts for implementation (`prompts/claude prompts.pdf`).
+- **ChatGPT:** Used during initial project setup and early troubleshooting—specifically to resolve a TypeScript and `ts-jest` compatibility issue (commit `142e5cd`), review initial TDD test structure and route-separation concepts (preserved in `backup-before-tdd-history-fix` commits `378630f` and `816293a`), and analyze assessment requirements.
+- **GitHub Copilot (in VS Code):** Used during implementation review and UI fixes to inspect backend routes, Prisma schema and migrations, and test suites; compare the implementation against the assessment specification; draft focused tests and fixes for the zero-seat constraint, assessment API route aliases, and transactional capacity invariant; refine the Admin Studio DateTimePicker UI; and draft initial prompt documentation (`prompts/chat.json`, `prompts/README.md`).
+- **Google Antigravity:** Used during incremental implementation checkpoints (`refs/agents/30019f83-f550-4318-9907-d681e839d203/checkpoints/turn/0..9`), for executing the committed CORS and JSON error-handling RED-GREEN TDD cycles, adding automated test-DB migration in `backend/tests/globalSetup.ts`, organizing screenshots, and verifying final documentation and builds.
 
-I did not use AI to claim that every feature was developed through strict TDD. The three documented TDD cycles were performed as explicit Red-Green-Refactor exercises, while other existing functionality was reviewed and tested after implementation.
+### How AI was reviewed and integrated into the workflow
 
-AI-assisted suggestions were verified against the repository, test suite, build outputs, and assessment PDF. I remained responsible for reviewing changes, deciding which fixes were appropriate, and ensuring that no unrelated application behavior was changed.
-
-Through this process, I learned how to:
-
-- Distinguish a genuine defect from an untested requirement.
-- Write tests that exercise real database and API behavior.
-- Preserve backward compatibility while adding assessment-compatible routes.
-- Use transactions and database constraints to protect concurrent operations.
-- Verify changes with focused tests before running the complete suite.
-- Prepare clear assessment documentation without overstating implementation history.
+- **Requirement analysis & gap review:** AI assistance helped cross-check endpoints, payload fields, status codes, and database constraints against the assessment requirements so compatibility aliases were added without breaking the React frontend.
+- **Code, tests & debugging:** Suggested tests and fixes were checked by running Jest (`npm test`, `npm run test:coverage`), TypeScript builds (`npm run build`), Prisma checks (`npx prisma validate`, `npx prisma migrate status`), Oxlint (`npm run lint`), and Vite builds (`npm run build`), and by inspecting actual `git diff` outputs and SQLite migrations.
+- **Developer ownership & AI history status:** All architectural decisions, business-rule checks, screenshot verification, and Git history choices—including keeping `master` history intact without rewriting pushed commits or fabricating retroactive TDD commits—were reviewed and controlled directly by the developer. Original GitHub Copilot export (`prompts/chat.json`) and Claude PDF export (`prompts/claude prompts.pdf`) are committed in `prompts/`; a second Copilot export (`prompts/chat.json2.json`) is withheld locally pending credential redaction, and raw exported transcripts for ChatGPT and Google Antigravity are not included in `prompts/`.
 
 ## Submission checklist
 
 - [x] Backend implemented
 - [x] Frontend implemented
-- [x] Database migrations included
-- [x] Backend tests included
+- [x] Database migrations included and applied cleanly (`dev.db` + automated test-DB `globalSetup`)
+- [x] Backend tests included (6 suites, 46 tests passing; 87.69% statement coverage)
 - [x] Assessment-compatible API routes included
-- [x] Test report documented
-- [x] TDD cycles documented
-- [x] My AI Usage section included
-- [x] AI assistance record added to `prompts/`
-- [ ] Screenshots added
-- [ ] Public repository or Git bundle prepared
+- [x] Separate RED-GREEN TDD cycles committed on `master` for CORS (`e88b07d` → `ccef00e`) and JSON error handling (`95a74e0` → `1282d66`)
+- [x] Test report and coverage documented
+- [x] Application screenshots renamed and embedded in `README.md`
+- [x] `My AI Usage` section included
+- [x] Available clean AI conversation exports committed in `prompts/` (`chat.json`, `claude prompts.pdf`) and indexed in `prompts/README.md`
+- [ ] Remaining raw AI transcripts (`prompts/chat.json2.json` after credential redaction, plus ChatGPT and Google Antigravity raw exports) added to `prompts/`
+- [ ] Final reviewed commits approved and pushed to `origin/master`
