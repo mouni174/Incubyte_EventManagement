@@ -1,10 +1,13 @@
 
+import cors from 'cors';
 import express from 'express';
 import authRoutes from './routes/auth.routes';
 import bookingRoutes from './routes/bookings.routes';
 import eventRoutes from './routes/events.routes';
 
 const app = express();
+
+app.use(cors());
 
 // Parse incoming JSON request bodies
 app.use(express.json());
