@@ -1,38 +1,36 @@
-# AI Assistance Record
+# AI Assistance Record & Prompt Exports
 
-This directory records the AI-assisted development work for the Event Ticket Booking System assessment.
+This directory stores the AI assistance record and available verified conversation exports for the Event Ticket Booking System assessment.
 
-## Tool
+## Committed Conversation Files
 
-- **GitHub Copilot in VS Code**
+1. **`prompts/chat.json`** (`1,182,982` bytes) — Original VS Code GitHub Copilot Chat JSON export covering project auditing, database/Prisma checks, backend verification, and assessment gap analysis.
+2. **`prompts/claude prompts.pdf`** (`6,825,449` bytes) — Original 10-page Claude conversation PDF printout (`claude.ai`) used to summarize the assessment specification PDF and prepare structured implementation prompts.
 
-## How AI was used
+## Tools Used
 
-AI assistance was used for:
+- **Claude** — used to summarize the assessment specification PDF and draft step-by-step prompts (`prompts/claude prompts.pdf`).
+- **ChatGPT** — used for initial TypeScript/`ts-jest` dependency troubleshooting (commit `142e5cd`) and initial TDD/route-separation guidance (preserved in `backup-before-tdd-history-fix`).
+- **GitHub Copilot in VS Code** — used for implementation review, identifying assessment API compatibility and database invariants, drafting focused tests/fixes, DateTimePicker UI improvements, and initial documentation (`prompts/chat.json`).
+- **Google Antigravity** — used during incremental implementation checkpoints, TDD RED-GREEN execution (`e88b07d` → `ccef00e`, `95a74e0` → `1282d66`), automated test-DB migration setup (`43e1d94`), screenshot organization, and final documentation verification.
 
-- Inspecting the existing backend, frontend, Prisma schema, migrations, and tests.
-- Comparing the implementation with the Incubyte assessment requirements.
-- Identifying missing API compatibility and database invariants.
-- Writing focused tests for:
-  - rejection of zero-total-seat events;
-  - assessment-compatible API routes and request fields;
-  - prevention of event capacity dropping below confirmed bookings.
-- Applying small production changes after RED test failures.
-- Reviewing test failures and TypeScript build errors.
-- Preparing the project README and submission documentation.
-- Inspecting Git state and preparing this repository for publication.
-
-## Verification approach
+## Verification Approach
 
 AI-generated suggestions were reviewed against the repository and verified with:
 
-- Backend Jest tests.
-- Backend TypeScript and Prisma seed builds.
-- Frontend TypeScript and Vite production builds.
+- Backend Jest tests and coverage (`npm test`, `npm run test:coverage`).
+- Backend TypeScript and Prisma seed builds (`npm run build`).
+- Prisma schema and migration checks (`npx prisma validate`, `npx prisma migrate status`).
+- Frontend TypeScript, Oxlint, and Vite production builds (`npm run lint`, `npm run build`).
 - Direct inspection of route definitions, migrations, environment files, and Git status.
 
-No application behavior was treated as complete until the relevant tests and builds were actually run.
+## Completeness Status
 
-## Session scope
+Only verified exports without sensitive credentials have been committed. **Do not claim missing exports exist:**
 
-The development sessions covered implementation review, TDD cycles, API compatibility, README preparation, and GitHub publication preparation. The repository does not contain a native tool export for the complete chat history, so this file records the AI assistance and verification scope without reproducing private system instructions or credentials.
+- **Claude:** Committed (`prompts/claude prompts.pdf`).
+- **GitHub Copilot (VS Code):** Initial implementation/review session committed (`prompts/chat.json`). A second local export (`prompts/chat.json2.json`, covering the DateTimePicker UI fix) was intentionally withheld from commit because tool output in that log contains a sensitive local credential string and requires developer redaction/rotation before committing.
+- **ChatGPT:** **Missing** — no complete raw conversation export (JSON/HTML/Markdown) is present in `prompts/`.
+- **Google Antigravity:** **Missing** — no raw exported session transcripts covering the implementation checkpoints or final audit/submission sessions are present in `prompts/`.
+
+No conversation history has been fabricated or altered in this directory.
