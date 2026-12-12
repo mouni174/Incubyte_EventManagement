@@ -18,4 +18,18 @@ describe('Express application middleware', () => {
     expect(preflightResponse.status).toBe(204);
     expect(preflightResponse.headers['access-control-allow-origin']).toBe('*');
   });
+
+  it('returns a JSON error response for malformed JSON request bodies', async () => {
+    const response = await request(app)
+      .post('/api/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email":');
+
+    expect(response.status).toBe(400);
+    expect(response.headers['content-type']).toMatch(/application\/json/);
+    expect(response.body).toEqual({
+      status: 'error',
+      message: 'Invalid JSON request body',
+    });
+  });
 });
