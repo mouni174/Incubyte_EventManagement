@@ -24,4 +24,25 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+app.use(
+  (
+    err: unknown,
+    _req: express.Request,
+    res: express.Response,
+    _next: express.NextFunction,
+  ) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({
+        status: 'error',
+        message: 'Invalid JSON request body',
+      });
+    }
+
+    return res.status(500).json({
+      status: 'error',
+      message: 'Internal server error',
+    });
+  },
+);
+
 export default app;
