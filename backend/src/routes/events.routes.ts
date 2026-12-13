@@ -1,7 +1,12 @@
 import { Prisma } from '@prisma/client';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import { prisma } from '../config/prisma';
+import {
+  isPostgresDatabaseUrl,
+  prisma,
+  prismaErrorCode,
+  runWithConflictRetry,
+} from '../config/prisma';
 import { authenticateToken, requireAdmin } from '../middleware/auth.middleware';
 
 const router = Router();
@@ -100,8 +105,15 @@ function duplicateEventCode(res: Response) {
   });
 }
 
-function prismaErrorCode(error: unknown): string | undefined {
-  return error instanceof Prisma.PrismaClientKnownRequestError ? error.code : undefined;
+function containsFilter(search: string): Prisma.StringFilter<'Event'> {
+  if (isPostgresDatabaseUrl()) {
+    return {
+      contains: search,
+      mode: 'insensitive',
+    } as unknown as Prisma.StringFilter<'Event'>;
+  }
+
+  return { contains: search };
 }
 
 router.post('/', authenticateToken, requireAdmin, async (req, res, next) => {
@@ -168,10 +180,11 @@ async function listEvents(req: import('express').Request, res: Response) {
   }
 
   if (query.search) {
+    const searchFilter = containsFilter(query.search);
     where.OR = [
-      { name: { contains: query.search } },
-      { venue: { contains: query.search } },
-      { category: { contains: query.search } },
+      { name: searchFilter },
+      { venue: searchFilter },
+      { category: searchFilter },
     ];
   }
 
@@ -274,41 +287,43 @@ router.put('/:id', authenticateToken, requireAdmin, async (req, res, next) => {
   }
 
   try {
-    const event = await prisma.$transaction(
-      async (transaction) => {
-        const current = await transaction.event.findUnique({
-          where: { id: existing.id },
-        });
+    const event = await runWithConflictRetry(() =>
+      prisma.$transaction(
+        async (transaction) => {
+          const current = await transaction.event.findUnique({
+            where: { id: existing.id },
+          });
 
-        if (!current) {
-          return null;
-        }
+          if (!current) {
+            return null;
+          }
 
-        const totalSeats = parsed.data.totalSeats ?? current.totalSeats;
-        const availableSeats = parsed.data.availableSeats ?? current.availableSeats;
-        const confirmedBookings = await transaction.booking.aggregate({
-          where: {
-            eventId: current.id,
-            status: 'CONFIRMED',
-          },
-          _sum: { quantity: true },
-        });
-        const bookedSeats = confirmedBookings._sum.quantity ?? 0;
+          const totalSeats = parsed.data.totalSeats ?? current.totalSeats;
+          const availableSeats = parsed.data.availableSeats ?? current.availableSeats;
+          const confirmedBookings = await transaction.booking.aggregate({
+            where: {
+              eventId: current.id,
+              status: 'CONFIRMED',
+            },
+            _sum: { quantity: true },
+          });
+          const bookedSeats = confirmedBookings._sum.quantity ?? 0;
 
-        if (
-          availableSeats < 0 ||
-          availableSeats > totalSeats ||
-          totalSeats - availableSeats < bookedSeats
-        ) {
-          return undefined;
-        }
+          if (
+            availableSeats < 0 ||
+            availableSeats > totalSeats ||
+            totalSeats - availableSeats < bookedSeats
+          ) {
+            return undefined;
+          }
 
-        return transaction.event.update({
-          where: { id: current.id },
-          data: parsed.data,
-        });
-      },
-      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+          return transaction.event.update({
+            where: { id: current.id },
+            data: parsed.data,
+          });
+        },
+        { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+      ),
     );
 
     if (event === null) {
@@ -327,6 +342,13 @@ router.put('/:id', authenticateToken, requireAdmin, async (req, res, next) => {
 
     if (prismaErrorCode(error) === 'P2025') {
       return eventNotFound(res);
+    }
+
+    if (prismaErrorCode(error) === 'P2034') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'Concurrent update conflict, please retry',
+      });
     }
 
     return next(error);

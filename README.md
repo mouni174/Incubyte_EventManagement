@@ -67,6 +67,9 @@ The application is organized as follows:
 backend/
   prisma/
     migrations/
+    postgres/
+      migrations/
+      schema.prisma
     schema.prisma
     seed.ts
   src/
@@ -184,17 +187,24 @@ Vite prints the local frontend URL in the terminal. The default API URL is `/api
 The backend provides `backend/.env.example`:
 
 ```dotenv
+# Local SQLite development (default)
 DATABASE_URL="file:./dev.db"
+
+# Production PostgreSQL (e.g., Neon) - replace placeholders in your deployment environment only
+# DATABASE_URL="postgresql://USER:PASSWORD@HOST-pooler.REGION.aws.neon.tech/DBNAME?sslmode=require"
+# DIRECT_URL="postgresql://USER:PASSWORD@HOST.REGION.aws.neon.tech/DBNAME?sslmode=require"
+
 JWT_SECRET="replace-with-a-random-secret-at-least-32-characters-long"
 ADMIN_NAME="Development Admin"
 ADMIN_EMAIL="admin@example.com"
 ADMIN_PASSWORD="replace-with-a-strong-password"
 ```
 
-- `DATABASE_URL` points Prisma to the SQLite database.
+- `DATABASE_URL` points Prisma to the local SQLite database (`file:./dev.db`) in development, or to the **Neon pooled connection string** (`postgresql://...`) in production.
+- `DIRECT_URL` is used by `backend/prisma/postgres/schema.prisma` for the **Neon direct (non-pooled) connection string** when running PostgreSQL migrations (`prisma migrate deploy`).
 - `JWT_SECRET` must contain at least 32 characters.
 - `ADMIN_NAME`, `ADMIN_EMAIL`, and `ADMIN_PASSWORD` are used by the development seed command.
-- Never commit a real `.env` file or production credentials.
+- Never commit a real `.env` file, Neon connection string, or production credentials.
 
 ### Frontend `.env`
 
@@ -228,6 +238,31 @@ npm run db:seed
 ```
 
 The seed command is disabled when `NODE_ENV=production`. It creates or updates the administrator identified by `ADMIN_EMAIL`.
+
+### Production PostgreSQL (Neon) deployment
+
+Local development and Jest tests use the default SQLite schema (`backend/prisma/schema.prisma` and `backend/prisma/migrations/`), while production PostgreSQL deployments use the dedicated PostgreSQL schema (`backend/prisma/postgres/schema.prisma`) and PostgreSQL-native migrations (`backend/prisma/postgres/migrations/`, including all eight `CHECK` constraints).
+
+1. Set production environment variables (`DATABASE_URL` to your Neon pooled URL, `DIRECT_URL` to your Neon direct URL, and `JWT_SECRET`).
+2. Apply PostgreSQL migrations to Neon:
+
+   ```bash
+   cd backend
+   npm run prisma:migrate:postgres
+   ```
+
+3. Generate the PostgreSQL Prisma client and build the backend:
+
+   ```bash
+   npm run build:postgres
+   npm start
+   ```
+
+4. If you run `npm run build:postgres` locally and then want to run local SQLite development or tests again, regenerate the SQLite client:
+
+   ```bash
+   npm run prisma:generate:sqlite
+   ```
 
 ## API reference
 
@@ -515,9 +550,10 @@ The latest verified checks completed with the following results:
 
 - Backend test suites (`npm test`): **6 passed, 6 total** (`auth.test.ts`, `bookings.test.ts`, `events.test.ts`, `app.test.ts`, `health.test.ts`, `database.test.ts`; Jest `globalSetup` automatically applies Prisma migrations to the SQLite test databases)
 - Backend tests: **46 passed, 46 total, 0 failed**
-- Backend coverage (`npm run test:coverage`): **87.69%** statements, **76.57%** branches, **94.73%** functions, **87.57%** lines
-- Backend production build (`npm run build`): **passed** (`tsc && tsc --project tsconfig.seed.json`)
-- Prisma validation & migration status (`npx prisma validate`, `npx prisma migrate status`): **passed** (`2 migrations found`, `Database schema is up to date!`)
+- Backend coverage (`npm run test:coverage`): **86.25%** statements, **73.54%** branches, **97.72%** functions, **86.09%** lines
+- Backend SQLite production build (`npm run build`): **passed** (`tsc && tsc --project tsconfig.seed.json`)
+- Backend PostgreSQL production build (`npm run build:postgres`): **passed** (`prisma generate --schema prisma/postgres/schema.prisma && tsc && tsc --project tsconfig.seed.json`)
+- Prisma validation & migration status (`npx prisma validate`, `npx prisma migrate status`, `prisma validate --schema prisma/postgres/schema.prisma`): **passed** (`2 migrations found`, `Database schema is up to date!`)
 - Frontend lint (`npm run lint`): **passed** (`oxlint`, 0 errors, 10 warnings across 29 files)
 - Frontend production build (`npm run build`): **passed** (`tsc -b && vite build`)
 
@@ -606,7 +642,7 @@ Multiple AI tools assisted at different stages of building, reviewing, and docum
 - [x] Backend implemented
 - [x] Frontend implemented
 - [x] Database migrations included and applied cleanly (`dev.db` + automated test-DB `globalSetup`)
-- [x] Backend tests included (6 suites, 46 tests passing; 87.69% statement coverage)
+- [x] Backend tests included (6 suites, 46 tests passing; 86.25% statement coverage)
 - [x] Assessment-compatible API routes included
 - [x] Separate RED-GREEN TDD cycles committed on `master` for CORS (`e88b07d` → `ccef00e`) and JSON error handling (`95a74e0` → `1282d66`)
 - [x] Test report and coverage documented

@@ -1,7 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { Router, type Response } from 'express';
 import { z } from 'zod';
-import { prisma } from '../config/prisma';
+import { prisma, prismaErrorCode, runWithConflictRetry } from '../config/prisma';
 import { authenticateToken } from '../middleware/auth.middleware';
 
 const router = Router();
@@ -49,6 +49,7 @@ function bookingNotFound(res: Response) {
 async function createBooking(
   req: import('express').Request<{ id: string }>,
   res: Response,
+  next: import('express').NextFunction,
 ) {
   const parsed = quantitySchema.safeParse(req.body);
 
@@ -68,81 +69,87 @@ async function createBooking(
   let result;
 
   try {
-    result = await prisma.$transaction(
-      async (transaction) => {
-        const now = new Date();
-        const seatsReserved = await transaction.event.updateMany({
-          where: {
-            id: req.params.id,
-            eventDate: { gt: now },
-            availableSeats: { gte: quantity },
-            price: { lte: Math.floor(MAX_SQLITE_INTEGER / quantity) },
-          },
-          data: {
-            availableSeats: { decrement: quantity },
-          },
-        });
-
-        if (seatsReserved.count === 0) {
-          const event = await transaction.event.findUnique({
-            where: { id: req.params.id },
-            select: {
-              eventDate: true,
-              availableSeats: true,
-              price: true,
+    result = await runWithConflictRetry(() =>
+      prisma.$transaction(
+        async (transaction) => {
+          const now = new Date();
+          const seatsReserved = await transaction.event.updateMany({
+            where: {
+              id: req.params.id,
+              eventDate: { gt: now },
+              availableSeats: { gte: quantity },
+              price: { lte: Math.floor(MAX_SQLITE_INTEGER / quantity) },
+            },
+            data: {
+              availableSeats: { decrement: quantity },
             },
           });
 
-          if (!event) {
-            return { kind: 'not-found' as const };
+          if (seatsReserved.count === 0) {
+            const event = await transaction.event.findUnique({
+              where: { id: req.params.id },
+              select: {
+                eventDate: true,
+                availableSeats: true,
+                price: true,
+              },
+            });
+
+            if (!event) {
+              return { kind: 'not-found' as const };
+            }
+
+            if (event.eventDate <= now) {
+              return { kind: 'started' as const };
+            }
+
+            if (event.availableSeats < quantity) {
+              return { kind: 'insufficient-seats' as const };
+            }
+
+            return { kind: 'price-out-of-range' as const };
           }
 
-          if (event.eventDate <= now) {
-            return { kind: 'started' as const };
-          }
+          const event = await transaction.event.findUniqueOrThrow({
+            where: { id: req.params.id },
+            select: { price: true },
+          });
+          const booking = await transaction.booking.create({
+            data: {
+              userId,
+              eventId: req.params.id,
+              quantity,
+              unitPriceSnapshot: event.price,
+              totalPrice: event.price * quantity,
+              bookedAt: now,
+              status: 'CONFIRMED',
+            },
+            include: {
+              event: { select: eventDetailsSelect },
+            },
+          });
 
-          if (event.availableSeats < quantity) {
-            return { kind: 'insufficient-seats' as const };
-          }
-
-          return { kind: 'price-out-of-range' as const };
-        }
-
-        const event = await transaction.event.findUniqueOrThrow({
-          where: { id: req.params.id },
-          select: { price: true },
-        });
-        const booking = await transaction.booking.create({
-          data: {
-            userId,
-            eventId: req.params.id,
-            quantity,
-            unitPriceSnapshot: event.price,
-            totalPrice: event.price * quantity,
-            bookedAt: now,
-            status: 'CONFIRMED',
-          },
-          include: {
-            event: { select: eventDetailsSelect },
-          },
-        });
-
-        return { kind: 'created' as const, booking };
-      },
-      { maxWait: 10000, timeout: 10000 },
+          return { kind: 'created' as const, booking };
+        },
+        { maxWait: 10000, timeout: 10000 },
+      ),
     );
   } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2003'
-    ) {
+    if (prismaErrorCode(error) === 'P2003') {
       return res.status(401).json({
         status: 'error',
         message: 'Authentication required',
       });
     }
 
-    throw error;
+    if (prismaErrorCode(error) === 'P2034') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'Concurrent update conflict, please retry',
+      });
+    }
+
+    return next(error);
   }
 
   if (result.kind === 'not-found') {
@@ -204,6 +211,7 @@ router.get('/bookings/me', authenticateToken, listMyBookings);
 async function cancelBooking(
   req: import('express').Request<{ id: string }>,
   res: Response,
+  next: import('express').NextFunction,
 ) {
   if (!req.auth) {
     return res.status(401).json({
@@ -214,77 +222,92 @@ async function cancelBooking(
 
   const userId = req.auth.userId;
   const now = new Date();
-  const result = await prisma.$transaction(
-    async (transaction) => {
-      const cancellation = await transaction.booking.updateMany({
-        where: {
-          id: req.params.id,
-          userId,
-          status: 'CONFIRMED',
-          event: {
-            is: {
-              eventDate: { gt: now },
+  let result;
+
+  try {
+    result = await runWithConflictRetry(() =>
+      prisma.$transaction(
+        async (transaction) => {
+          const cancellation = await transaction.booking.updateMany({
+            where: {
+              id: req.params.id,
+              userId,
+              status: 'CONFIRMED',
+              event: {
+                is: {
+                  eventDate: { gt: now },
+                },
+              },
             },
-          },
+            data: { status: 'CANCELLED' },
+          });
+
+          if (cancellation.count === 0) {
+            const booking = await transaction.booking.findUnique({
+              where: { id: req.params.id },
+              select: {
+                userId: true,
+                status: true,
+                event: { select: { eventDate: true } },
+              },
+            });
+
+            if (!booking) {
+              return { kind: 'not-found' as const };
+            }
+
+            if (booking.userId !== userId) {
+              return { kind: 'not-owner' as const };
+            }
+
+            if (booking.status === 'CANCELLED') {
+              return { kind: 'already-cancelled' as const };
+            }
+
+            if (booking.event.eventDate <= now) {
+              return { kind: 'started' as const };
+            }
+
+            return { kind: 'not-cancellable' as const };
+          }
+
+          const booking = await transaction.booking.findUniqueOrThrow({
+            where: { id: req.params.id },
+            select: {
+              eventId: true,
+              quantity: true,
+            },
+          });
+
+          await transaction.event.update({
+            where: { id: booking.eventId },
+            data: {
+              availableSeats: { increment: booking.quantity },
+            },
+          });
+
+          const updatedBooking = await transaction.booking.findUniqueOrThrow({
+            where: { id: req.params.id },
+            include: {
+              event: { select: eventDetailsSelect },
+            },
+          });
+
+          return { kind: 'cancelled' as const, booking: updatedBooking };
         },
-        data: { status: 'CANCELLED' },
+        { maxWait: 10000, timeout: 10000 },
+      ),
+    );
+  } catch (error) {
+    if (prismaErrorCode(error) === 'P2034') {
+      return res.status(409).json({
+        status: 'error',
+        message: 'Concurrent update conflict, please retry',
       });
+    }
 
-      if (cancellation.count === 0) {
-        const booking = await transaction.booking.findUnique({
-          where: { id: req.params.id },
-          select: {
-            userId: true,
-            status: true,
-            event: { select: { eventDate: true } },
-          },
-        });
-
-        if (!booking) {
-          return { kind: 'not-found' as const };
-        }
-
-        if (booking.userId !== userId) {
-          return { kind: 'not-owner' as const };
-        }
-
-        if (booking.status === 'CANCELLED') {
-          return { kind: 'already-cancelled' as const };
-        }
-
-        if (booking.event.eventDate <= now) {
-          return { kind: 'started' as const };
-        }
-
-        return { kind: 'not-cancellable' as const };
-      }
-
-      const booking = await transaction.booking.findUniqueOrThrow({
-        where: { id: req.params.id },
-        select: {
-          eventId: true,
-          quantity: true,
-        },
-      });
-
-      await transaction.event.update({
-        where: { id: booking.eventId },
-        data: {
-          availableSeats: { increment: booking.quantity },
-        },
-      });
-
-      const updatedBooking = await transaction.booking.findUniqueOrThrow({
-        where: { id: req.params.id },
-        include: {
-          event: { select: eventDetailsSelect },
-        },
-      });
-
-      return { kind: 'cancelled' as const, booking: updatedBooking };
-    },
-    { maxWait: 10000, timeout: 10000 },
-  );
+    return next(error);
+  }
 
   if (result.kind === 'not-found') {
     return bookingNotFound(res);

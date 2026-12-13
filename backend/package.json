@@ -6,10 +6,14 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc && tsc --project tsconfig.seed.json",
+    "build:postgres": "prisma generate --schema prisma/postgres/schema.prisma && tsc && tsc --project tsconfig.seed.json",
     "start": "node dist/server.js",
     "test": "jest --runInBand",
     "test:coverage": "jest --coverage --runInBand",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "prisma:generate:sqlite": "prisma generate",
+    "prisma:generate:postgres": "prisma generate --schema prisma/postgres/schema.prisma",
+    "prisma:migrate:postgres": "prisma migrate deploy --schema prisma/postgres/schema.prisma"
   },
   "keywords": [],
   "author": "",
